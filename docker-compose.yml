@@ -1,0 +1,49 @@
+# ============================================================
+#  RAG学習用サンプル: docker compose で「DB」と「アプリ」を起動する
+#  - db : pgvector(PostgreSQL + ベクトル拡張) ... ベクトルを保存・検索するDB
+#  - app: Streamlit製のWeb画面 ................... 質問を受けて回答する画面
+#  ※ LLM(Ollama)はMacのGPUを使うため、コンテナではなくMac本体で動かします
+# ============================================================
+services:
+  db:
+    # pgvector入りのPostgreSQL公式イメージ。これだけでベクトル検索ができるDBになる
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: ragdb
+      POSTGRES_USER: raguser
+      POSTGRES_PASSWORD: ragpass
+    ports:
+      - "5434:5432"           # Mac本体から psql で覗けるように公開(5432/5433は既存DBと衝突するため5434に)
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # 起動時に一度だけ実行されるSQL。拡張の有効化とテーブル作成を行う
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U raguser -d ragdb"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    ports:
+      - "8501:8501"           # ブラウザで http://localhost:8501 にアクセス
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_DB: ragdb
+      POSTGRES_USER: raguser
+      POSTGRES_PASSWORD: ragpass
+      # Mac本体で動いているOllamaに、コンテナの中から接続するためのアドレス
+      OLLAMA_HOST: http://host.docker.internal:11434
+      EMBED_MODEL: nomic-embed-text   # 文章→ベクトル に変換する「埋め込みモデル」
+      LLM_MODEL: llama3.2:3b          # 回答を生成する「LLM」
+    volumes:
+      - ./:/app                # コードを編集したら即反映されるようにマウント
+    depends_on:
+      db:
+        condition: service_healthy   # DBが準備完了してからappを起動
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  pgdata:
